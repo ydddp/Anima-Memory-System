@@ -66,3 +66,20 @@ end-tag detection after cutting, copied swipe variables, red threshold,
 dragging, manual click, loading, success and cancellation.
 Host storage and API responses are doubles; this does not confirm authenticated
 SillyTavern integration or actual model behavior.
+
+## Status bar rendering depth
+
+`status-render-depth.test.cjs` checks that the display macro skips template
+and variable reads outside the render window and that the depth comes from
+TavernHelper settings. For the Chromium check, provide an exported Anima template:
+
+```sh
+SILLYTAVERN_ROOT=/path/to/SillyTavern \
+ANIMA_BEAUTIFY_TEMPLATE=/path/to/template.json node tests/status-render-depth.browser.cjs
+```
+
+The mobile fixture loads 60 floors and checks that older text stays in place,
+panels leave and re-enter the window when the helper saves a depth change,
+and enlarging the window only refreshes loaded rows. SillyTavern and TavernHelper
+are represented by host doubles. Optionally set `ANIMA_UI_OUTPUT` to a
+screenshot file or `ANIMA_CHROMIUM_PATH` to a Chromium executable.

@@ -1,4 +1,5 @@
 import { isManualStatusMode, matchesStatusReply, matchesConfiguredStatusEnd } from "./status_update_mode.js";
+import { createStatusRenderWindow, getStatusRenderStart, getTavernHelperRenderDepth } from "./status_render_depth.js";
 import { validateStatusData } from "./status_zod.js";
 import {
   getContextData,
@@ -22,6 +23,7 @@ const stWindow = window;
 const { extensionSettings, saveSettingsDebounced } = SillyTavern.getContext();
 const ROOT_KEY = "anima_memory_system";
 const SUB_KEY = "status";
+let statusRenderWindow;
 const activeStatusUpdates = new Set();
 const STATUS_ERROR_TOAST_DEDUPE_MS = 3000;
 let lastStatusErrorToast = { message: "", timestamp: 0 };
@@ -282,6 +284,14 @@ export function saveStatusSettings(settings) {
 
   // ✅ 使用官方提供的防抖保存函数写入 settings.json
   saveSettingsDebounced();
+}
+
+function getStatusRenderDepth() {
+  return getTavernHelperRenderDepth(extensionSettings);
+}
+
+export function refreshStatusBeautification(enabled) {
+  return statusRenderWindow?.refreshEnabled(enabled);
 }
 
 // ==========================================
@@ -1529,11 +1539,44 @@ function createCountdownUI(seconds, onConfirm, onCancel) {
   updateTimer = setTimeout(tick, 1000);
 }
 
+function initStatusRenderWindow() {
+  const chatElement = document.getElementById("chat");
+  if (!chatElement || statusRenderWindow) return;
+  statusRenderWindow = createStatusRenderWindow({
+    chatElement,
+    getContext: () => SillyTavern.getContext(),
+    getDepth: getStatusRenderDepth,
+    refreshMessages: (ids) => {
+      const helper = window.TavernHelper;
+      if (!helper?.refreshOneMessage || !getStatusSettings().beautify_settings?.enabled) return;
+      // The helper emits the render event that expands macros in the refreshed row.
+      return Promise.all(ids.map(id => helper.refreshOneMessage(id)));
+    },
+  });
+  statusRenderWindow.reconcile();
+  const reconcile = async () => {
+    try {
+      await statusRenderWindow.reconcile();
+    } catch (error) {
+      console.warn("[Anima] 状态栏渲染范围刷新失败:", error);
+    }
+  };
+  // Observe added/removed chat rows, not each streaming update inside a row.
+  const observer = new MutationObserver(reconcile);
+  observer.observe(chatElement, { childList: true });
+  const { eventSource, eventTypes } = SillyTavern.getContext();
+  eventSource?.on(eventTypes?.SETTINGS_UPDATED ?? "settings_updated", reconcile);
+}
+
 export function initStatusMacro() {
   if (!window.TavernHelper || !window.TavernHelper.registerMacroLike) return;
   const REGEX = /\{\{ANIMA_STATUS::(\d+)\}\}/g;
   window.TavernHelper.registerMacroLike(REGEX, (context, match, capturedId) => {
     const msgId = Number(capturedId);
+    const displayedId = context?.message_id;
+    const floor = Number.isSafeInteger(displayedId) && displayedId >= 0 ? displayedId : msgId;
+    const length = SillyTavern.getContext().chat?.length ?? 0;
+    if (floor < getStatusRenderStart(length, getStatusRenderDepth())) return "";
     const settings = getStatusSettings();
     // 1. 基础检查
     if (!settings.beautify_settings?.enabled) return "";
@@ -1551,7 +1594,7 @@ export function initStatusMacro() {
     // 4. 【关键修改】先检查数据是否为空 (判空逻辑前提)
     // 必须在 createRenderContext 之前判断！因为 createRenderContext 会注入 _user 导致对象永远非空
     if (!rawAnimaData || Object.keys(rawAnimaData).length === 0) {
-      return `<div style="font-size:12px; color:gray;">[Anima: No Data]</div>`;
+      return `<div data-anima-status-panel style="font-size:12px; color:gray;">[Anima: No Data]</div>`;
     }
     // 5. 【核心修改】创建标准化渲染上下文 (注入 _user, _char)
     const renderContext = createRenderContext(rawAnimaData);
@@ -1633,12 +1676,13 @@ export function initStatusMacro() {
         .replace(/>[\t ]+/g, ">"); // 去除标签后空白
 
       // 3. 返回结果 (移除 pre-wrap)
-      return `<div style="font-family: inherit; line-height: 1.5;">${finalOutput}</div>`;
+      return `<div data-anima-status-panel style="font-family: inherit; line-height: 1.5;">${finalOutput}</div>`;
     } catch (e) {
       console.error("[Anima Render Error]", e);
-      return `<div style="color:red">Render Error: ${e.message}</div>`;
+      return `<div data-anima-status-panel style="color:red">Render Error: ${e.message}</div>`;
     }
   });
+  initStatusRenderWindow();
   window.TavernHelper.registerMacroLike(
     /\{\{ANIMA_BASE_STATUS(?:::(.*?))?\}\}/g,
     (context, match, keyPath) => {

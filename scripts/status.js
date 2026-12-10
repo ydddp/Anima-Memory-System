@@ -1,6 +1,7 @@
 import {
   getStatusSettings,
   saveStatusSettings,
+  refreshStatusBeautification,
   DEFAULT_STATUS_SETTINGS,
   saveSettingsToCharacterCard,
   scanChatForStatus,
@@ -755,7 +756,7 @@ export function initStatusSettings() {
             <div class="anima-flex-row" style="justify-content: space-between; align-items: center; margin-bottom: 10px;">
                 <div class="anima-label-group">
                     <span class="anima-label-text">启用美化显示</span>
-                    <span class="anima-desc-inline">在上一轮回复末尾显示装饰性的状态栏</span>
+                    <span class="anima-desc-inline">在有状态数据的楼层末尾显示美化状态栏</span>
                 </div>
                 <label class="anima-switch">
                     <input type="checkbox" id="toggle_beautify_enabled" ${currentSettings.beautify_settings?.enabled ? "checked" : ""}>
@@ -764,6 +765,10 @@ export function initStatusSettings() {
             </div>
 
             <div id="beautify-editor-area" style="${currentSettings.beautify_settings?.enabled ? "" : "display:none;"}; border-top: 1px solid var(--anima-border); padding-top: 10px; margin-top: 10px;">
+                <div class="anima-label-group" style="margin-bottom: 12px;">
+                    <span class="anima-label-text">状态栏渲染深度</span>
+                    <span class="anima-desc-inline">沿用酒馆助手「渲染优化」里的深度。只渲染最近 N 楼的状态栏（含用户楼层），0 为不限。</span>
+                </div>
                 
                 <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; width: 100%; margin-bottom: 8px;">
                     <span class="anima-desc-inline">支持 HTML/CSS。使用 <code>{{status}}</code> 引用。</span>
@@ -1736,26 +1741,6 @@ function initBeautifyModule() {
     }
   }
 
-  async function refreshBeautifiedMessages() {
-    const context = SillyTavern.getContext();
-    const chat = context.chat || [];
-    const targets = chat
-      .filter(
-        (msg) =>
-          typeof msg.message === "string" &&
-          /{{ANIMA_STATUS::\d+}}/.test(msg.message),
-      )
-      .map((msg) => ({ message_id: msg.message_id }));
-
-    if (targets.length === 0) return;
-
-    if (window.TavernHelper?.setChatMessages) {
-      await window.TavernHelper.setChatMessages(targets);
-    } else if (context.reloadCurrentChat) {
-      await context.reloadCurrentChat();
-    }
-  }
-
   $toggle.on("change", async function () {
     const enabled = $(this).prop("checked");
     const previousEnabled = Boolean(currentSettings.beautify_settings?.enabled);
@@ -1776,7 +1761,7 @@ function initBeautifyModule() {
       return;
     }
 
-    await refreshBeautifiedMessages();
+    await refreshStatusBeautification(enabled);
   });
 
   $("#btn-save-beautify-card").on("click", async () => {
